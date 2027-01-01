@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "org.polyfrost.oneconfigkeybindcleanup.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "Mixin_OptionsCleanup"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
