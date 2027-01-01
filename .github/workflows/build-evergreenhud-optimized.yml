@@ -1,5 +1,9 @@
 name: Build EvergreenHUD optimized test jars
 
+concurrency:
+  group: evergreenhud-build-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
