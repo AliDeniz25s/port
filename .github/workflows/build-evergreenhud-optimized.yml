@@ -8,6 +8,10 @@ on:
   push:
     branches:
       - hud-optimization-build
+    paths:
+      - ".github/workflows/build-evergreenhud-optimized.yml"
+      - "EVERGREENHUD_PREVIEW_DISABLE_BUILD_NOTES.md"
+      - "PLAYER_PREVIEW_DISABLED.md"
 
 permissions:
   contents: write
