@@ -1,1 +1,1 @@
-package net.minecraft.client; public class Options {}\n
+package net.minecraft.client; public class Options {}
