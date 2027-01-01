@@ -80,7 +80,7 @@ public final class OptionFileDeduplicator {
                 Files.move(temp, optionsFile, StandardCopyOption.REPLACE_EXISTING);
             }
 
-            LOGGER.info(() -> "Removed " + removed + " duplicate options.txt row(s); kept the last saved value for each property. Backup: " + backup);
+            LOGGER.info("Removed " + removed + " duplicate options.txt row(s); kept the last saved value for each property. Backup: " + backup);
             return removed;
         } catch (IOException | RuntimeException exception) {
             LOGGER.log(Level.WARNING, "Could not clean duplicate options.txt rows; leaving the file untouched where possible.", exception);
