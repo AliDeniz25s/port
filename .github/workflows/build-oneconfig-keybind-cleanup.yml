@@ -54,7 +54,6 @@ jobs:
           jar --create \
             --file "dist/oneconfig-keybind-cleanup-1.0.0+neoforge.1.21.1.jar" \
             -C build/classes org/polyfrost/oneconfigkeybindcleanup \
-            -C build/classes org/polyfrost/oneconfigkeybindcleanup/mixin \
             -C tools/keybind-cleanup/resources META-INF/neoforge.mods.toml \
             -C tools/keybind-cleanup/resources oneconfig_keybind_cleanup.mixins.json
           jar tf "dist/oneconfig-keybind-cleanup-1.0.0+neoforge.1.21.1.jar" | grep -q 'OneConfigKeybindCleanupMod.class'
