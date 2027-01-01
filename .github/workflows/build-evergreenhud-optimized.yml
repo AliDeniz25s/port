@@ -166,31 +166,35 @@ jobs:
                   }
 
                   int count = providerCount(managerType, manager);
-                  if ((!armor || !fps || !preview) && evergreenInitializerInvoked.compareAndSet(false, true)) {
-                      try {
-                          Class<?> clientType = Class.forName("org.polyfrost.evergreenhud.client.EvergreenHudClient");
-                          Object client = clientType.getField("INSTANCE").get(null);
-                          clientType.getMethod("onInitializeClient").invoke(client);
-                          initializerLogged = true;
-                          log("Manually invoked EvergreenHUD client initializer.");
-                      } catch (Throwable throwable) {
-                          error("EvergreenHUD client initializer failed", unwrap(throwable));
-                      }
-                      count = providerCount(managerType, manager);
-                  }
-
                   boolean armor = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.ArmorHud");
                   boolean fps = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.FpsHud");
                   boolean preview = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.PlayerPreviewHud");
 
+                  if (!armor || !fps || !preview) {
+                      // Resolve the entrypoint first so a transient Connector class-loading delay
+                      // does not consume the one-shot guard. Once invocation begins, never invoke it twice.
+                      Class<?> clientType = Class.forName("org.polyfrost.evergreenhud.client.EvergreenHudClient");
+                      Object client = clientType.getField("INSTANCE").get(null);
+                      Method initializer = clientType.getMethod("onInitializeClient");
+                      if (evergreenInitializerInvoked.compareAndSet(false, true)) {
+                          initializer.invoke(client);
+                          initializerLogged = true;
+                          log("Manually invoked EvergreenHUD client initializer because HUD providers were missing.");
+                      }
+                      count = providerCount(managerType, manager);
+                      armor = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.ArmorHud");
+                      fps = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.FpsHud");
+                      preview = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.PlayerPreviewHud");
+                  }
+
                   if (count >= 20 && armor && fps && preview) {
-                      log("HUD bootstrap complete: " + count + " EvergreenHUD providers registered.");
+                      log("HUD bootstrap complete: " + count + " provider classes registered; Armor, FPS and Player Preview verified.");
                       return true;
                   }
 
-                  logOnce("HUD providers are not fully registered yet (count=" + count
+                  logOnce("HUD providers are not complete yet (count=" + count
                       + ", Armor=" + armor + ", FPS=" + fps + ", PlayerPreview=" + preview
-                      + ", manualInitializerCalled=" + evergreenInitializerInvoked.get() + ").");
+                      + ", initializerInvoked=" + evergreenInitializerInvoked.get() + ").");
                   return false;
               }
 
