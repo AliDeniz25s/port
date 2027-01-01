@@ -49,6 +49,16 @@ jobs:
               raise SystemExit("Expected exactly one 60 FPS preview throttle; source did not match.")
           path.write_text(source.replace(old, new))
           print("Player Preview offscreen refresh limited to 30 FPS.")
+
+          # Keep the FPS HUD itself live: 0 means update as fast as possible.
+          fps_path = Path("src/main/kotlin/org/polyfrost/evergreenhud/client/hud/FpsHud.kt")
+          fps_source = fps_path.read_text()
+          old_rate = "private var updateRate = 1F"
+          new_rate = "private var updateRate = 0F"
+          if fps_source.count(old_rate) != 1:
+              raise SystemExit("Expected exactly one FPS HUD default update rate; source did not match.")
+          fps_path.write_text(fps_source.replace(old_rate, new_rate))
+          print("FPS HUD default update rate set to live (every frame).")
           PY
 
       - name: Build Minecraft 1.21.1 Fabric mod
@@ -290,8 +300,7 @@ jobs:
           test -n "$built"
           cp "$built" "dist/evergreenhud-3.10.7+1.21.1-optimized.jar"
           cp evergreenhud-manual-bridge-1.0.1.jar dist/
-          unzip -p "dist/evergreenhud-3.10.7+1.21.1-optimized.jar" fabric.mod.json | grep -q '"oneconfigv1":"\\u003e\\u003d1.13.0"'
-          unzip -p "dist/evergreenhud-3.10.7+1.21.1-optimized.jar" fabric.mod.json | grep -q '"polycompose":"\\u003e\\u003d3.3.0"'
+          unzip -p "dist/evergreenhud-3.10.7+1.21.1-optimized.jar" fabric.mod.json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["depends"]["oneconfigv1"] == ">=1.13.0", d["depends"]; assert d["depends"]["polycompose"] == ">=3.3.0", d["depends"]'
           jar tf dist/evergreenhud-manual-bridge-1.0.1.jar | grep -q 'EvergreenHudManualBridge.class'
 
       - name: Upload build artifact
