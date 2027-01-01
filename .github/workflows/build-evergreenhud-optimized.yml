@@ -1,0 +1,313 @@
+name: Build EvergreenHUD optimized test jars
+
+on:
+  push:
+    branches:
+      - hud-optimization-build
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the test branch
+        uses: actions/checkout@v4
+        with:
+          repository: AliDeniz25s/port
+          ref: hud-optimization-build
+
+      - name: Check out EvergreenHUD source
+        uses: actions/checkout@v4
+        with:
+          repository: Polyfrost/EvergreenHUD
+          ref: ed11dbe824a233846c945311fee0e89d8aa44222
+          path: source
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cap Player Preview offscreen rendering at 30 FPS
+        working-directory: source
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("src/main/kotlin/org/polyfrost/evergreenhud/client/hooks/PlayerPreviewOffscreen.kt")
+          source = path.read_text()
+          old = "private const val MIN_RENDER_NANOS = 1_000_000_000L / 60"
+          new = "private const val MIN_RENDER_NANOS = 1_000_000_000L / 30"
+          if source.count(old) != 1:
+              raise SystemExit("Expected exactly one 60 FPS preview throttle; source did not match.")
+          path.write_text(source.replace(old, new))
+          print("Player Preview offscreen refresh limited to 30 FPS.")
+          PY
+
+      - name: Build Minecraft 1.21.1 Fabric mod
+        working-directory: source
+        shell: bash
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :1.21.1-fabric:build --no-daemon --console=plain
+
+      - name: Build resilient NeoForge manual bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p bridge/stub/net/neoforged/fml/common
+          mkdir -p bridge/src/org/polyfrost/evergreenhudbridge
+          mkdir -p bridge/classes bridge/resources/META-INF
+
+          cat > bridge/stub/net/neoforged/fml/common/Mod.java <<'JAVA'
+          package net.neoforged.fml.common;
+          import java.lang.annotation.ElementType;
+          import java.lang.annotation.Retention;
+          import java.lang.annotation.RetentionPolicy;
+          import java.lang.annotation.Target;
+          @Retention(RetentionPolicy.RUNTIME)
+          @Target(ElementType.TYPE)
+          public @interface Mod { String value(); }
+          JAVA
+
+          cat > bridge/src/org/polyfrost/evergreenhudbridge/EvergreenHudManualBridge.java <<'JAVA'
+          package org.polyfrost.evergreenhudbridge;
+
+          import net.neoforged.fml.common.Mod;
+          import java.lang.reflect.Field;
+          import java.lang.reflect.InvocationTargetException;
+          import java.lang.reflect.Method;
+          import java.util.Collection;
+          import java.util.concurrent.atomic.AtomicBoolean;
+          import java.util.function.Consumer;
+
+          @Mod("evergreenhud_manual_bridge")
+          public final class EvergreenHudManualBridge {
+              private final AtomicBoolean evergreenInitializerInvoked = new AtomicBoolean(false);
+              private volatile boolean complete;
+              private volatile boolean waitingLogged;
+              private volatile boolean initializerLogged;
+
+              public EvergreenHudManualBridge() {
+                  if (!isPhysicalClient()) return;
+                  try {
+                      Class<?> tickPost = Class.forName("net.neoforged.neoforge.client.event.ClientTickEvent$Post");
+                      Class<?> neoForge = Class.forName("net.neoforged.neoforge.common.NeoForge");
+                      Object bus = neoForge.getField("EVENT_BUS").get(null);
+                      Method addListener = bus.getClass().getMethod("addListener", Consumer.class);
+                      addListener.invoke(bus, (Consumer<Object>) this::onClientTick);
+                      log("Installed retrying client-tick bootstrap.");
+                  } catch (Throwable throwable) {
+                      error("Could not register the client-tick bootstrap", throwable);
+                  }
+              }
+
+              private static boolean isPhysicalClient() {
+                  try {
+                      Object dist = Class.forName("net.neoforged.fml.loading.FMLEnvironment").getField("dist").get(null);
+                      return "CLIENT".equals(String.valueOf(dist));
+                  } catch (Throwable ignored) {
+                      return false;
+                  }
+              }
+
+              private void onClientTick(Object event) {
+                  if (complete) return;
+                  try {
+                      complete = bootstrap();
+                  } catch (Throwable throwable) {
+                      error("Bootstrap attempt failed; it will retry on the next client tick", unwrap(throwable));
+                  }
+              }
+
+              private boolean bootstrap() throws Exception {
+                  Class<?> managerType = Class.forName("org.polyfrost.oneconfig.api.hud.v1.HudManager");
+                  Object manager = managerType.getField("INSTANCE").get(null);
+                  Field initialized = managerType.getDeclaredField("init");
+                  initialized.setAccessible(true);
+
+                  if (!initialized.getBoolean(manager)) {
+                      try {
+                          postInitializationEvent();
+                      } catch (Throwable throwable) {
+                          error("OneConfig InitializationEvent could not be posted; trying direct initialization", unwrap(throwable));
+                      }
+                  }
+
+                  if (!initialized.getBoolean(manager)) {
+                      try {
+                          managerType.getMethod("initialize").invoke(manager);
+                      } catch (InvocationTargetException exception) {
+                          if (!initialized.getBoolean(manager)) throw exception;
+                          error("HudManager.initialize reported an error after setting its initialized flag", unwrap(exception));
+                      }
+                  }
+
+                  if (!initialized.getBoolean(manager)) {
+                      logOnce("OneConfig HUD manager is not ready yet; waiting for the next client tick.");
+                      return false;
+                  }
+
+                  int count = providerCount(managerType, manager);
+                  if (count == 0 && evergreenInitializerInvoked.compareAndSet(false, true)) {
+                      try {
+                          Class<?> clientType = Class.forName("org.polyfrost.evergreenhud.client.EvergreenHudClient");
+                          Object client = clientType.getField("INSTANCE").get(null);
+                          clientType.getMethod("onInitializeClient").invoke(client);
+                          initializerLogged = true;
+                          log("Manually invoked EvergreenHUD client initializer.");
+                      } catch (Throwable throwable) {
+                          error("EvergreenHUD client initializer failed", unwrap(throwable));
+                      }
+                      count = providerCount(managerType, manager);
+                  }
+
+                  boolean armor = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.ArmorHud");
+                  boolean fps = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.FpsHud");
+                  boolean preview = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.PlayerPreviewHud");
+
+                  if (count >= 20 && armor && fps && preview) {
+                      log("HUD bootstrap complete: " + count + " EvergreenHUD providers registered.");
+                      return true;
+                  }
+
+                  logOnce("HUD providers are not fully registered yet (count=" + count
+                      + ", Armor=" + armor + ", FPS=" + fps + ", PlayerPreview=" + preview
+                      + ", manualInitializerCalled=" + evergreenInitializerInvoked.get() + ").");
+                  return false;
+              }
+
+              private static void postInitializationEvent() throws Exception {
+                  Class<?> eventBase = Class.forName("org.polyfrost.oneconfig.api.event.v1.events.Event");
+                  Class<?> initType = Class.forName("org.polyfrost.oneconfig.api.event.v1.events.InitializationEvent");
+                  Object initEvent = initType.getField("INSTANCE").get(null);
+                  Class<?> eventManagerType = Class.forName("org.polyfrost.oneconfig.api.event.v1.EventManager");
+                  Object eventManager = eventManagerType.getField("INSTANCE").get(null);
+                  eventManagerType.getMethod("post", eventBase).invoke(eventManager, initEvent);
+              }
+
+              private static int providerCount(Class<?> managerType, Object manager) throws Exception {
+                  Object providers = managerType.getMethod("providers").invoke(manager);
+                  return providers instanceof Collection<?> collection ? collection.size() : 0;
+              }
+
+              private static boolean hasProvider(Class<?> managerType, Object manager, String className) {
+                  try {
+                      Class<?> hudType = Class.forName(className);
+                      return managerType.getMethod("getProvider", Class.class).invoke(manager, hudType) != null;
+                  } catch (Throwable ignored) {
+                      return false;
+                  }
+              }
+
+              private static Throwable unwrap(Throwable throwable) {
+                  while (throwable instanceof InvocationTargetException invocation && invocation.getCause() != null) {
+                      throwable = invocation.getCause();
+                  }
+                  return throwable;
+              }
+
+              private void logOnce(String message) {
+                  if (!waitingLogged) {
+                      waitingLogged = true;
+                      log(message);
+                  }
+              }
+
+              private static void log(String message) {
+                  System.out.println("[EvergreenHUD Manual Bridge] " + message);
+              }
+
+              private static void error(String message, Throwable throwable) {
+                  System.err.println("[EvergreenHUD Manual Bridge] ERROR: " + message);
+                  throwable.printStackTrace();
+              }
+          }
+          JAVA
+
+          cat > bridge/resources/META-INF/neoforge.mods.toml <<'TOML'
+          modLoader = "javafml"
+          loaderVersion = "[4,)"
+          license = "All Rights Reserved"
+
+          [[mods]]
+          modId = "evergreenhud_manual_bridge"
+          version = "1.0.1"
+          displayName = "EvergreenHUD Manual Bootstrap"
+          description = "Retries OneConfig HUD initialization and ensures EvergreenHUD providers are registered."
+
+          [[dependencies.evergreenhud_manual_bridge]]
+          modId = "neoforge"
+          type = "required"
+          versionRange = "[21.1,21.2)"
+          side = "CLIENT"
+
+          [[dependencies.evergreenhud_manual_bridge]]
+          modId = "minecraft"
+          type = "required"
+          versionRange = "[1.21.1]"
+          side = "CLIENT"
+
+          [[dependencies.evergreenhud_manual_bridge]]
+          modId = "oneconfig"
+          type = "required"
+          versionRange = "[1.13.0,)"
+          side = "CLIENT"
+
+          [[dependencies.evergreenhud_manual_bridge]]
+          modId = "evergreenhud"
+          type = "required"
+          versionRange = "[3.10.7,)"
+          side = "CLIENT"
+
+          [[dependencies.evergreenhud_manual_bridge]]
+          modId = "polycompose"
+          type = "required"
+          versionRange = "[3.3.0,)"
+          side = "CLIENT"
+          TOML
+
+          javac --release 21 -d bridge/classes \
+            bridge/stub/net/neoforged/fml/common/Mod.java \
+            bridge/src/org/polyfrost/evergreenhudbridge/EvergreenHudManualBridge.java
+          rm -f bridge/classes/net/neoforged/fml/common/Mod.class
+          jar --create --file evergreenhud-manual-bridge-1.0.1.jar \
+            -C bridge/classes . -C bridge/resources META-INF/neoforge.mods.toml
+
+      - name: Stage tested jars
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          built="$(find source/versions/1.21.1-fabric/build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar' | head -n 1)"
+          test -n "$built"
+          cp "$built" "dist/evergreenhud-3.10.7+1.21.1-optimized.jar"
+          cp evergreenhud-manual-bridge-1.0.1.jar dist/
+          unzip -p "dist/evergreenhud-3.10.7+1.21.1-optimized.jar" fabric.mod.json | grep -q '"oneconfigv1":"\\u003e\\u003d1.13.0"'
+          unzip -p "dist/evergreenhud-3.10.7+1.21.1-optimized.jar" fabric.mod.json | grep -q '"polycompose":"\\u003e\\u003d3.3.0"'
+          jar tf dist/evergreenhud-manual-bridge-1.0.1.jar | grep -q 'EvergreenHudManualBridge.class'
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: evergreenhud-optimized-test-jars
+          path: dist/*.jar
+          if-no-files-found: error
+
+      - name: Publish jars to the test branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp dist/*.jar .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "evergreenhud-3.10.7+1.21.1-optimized.jar" "evergreenhud-manual-bridge-1.0.1.jar"
+          git commit -m "Add optimized EvergreenHUD and resilient manual bridge test jars"
+          git push origin HEAD:hud-optimization-build
