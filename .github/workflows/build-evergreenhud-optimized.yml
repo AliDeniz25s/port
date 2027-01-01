@@ -55,7 +55,9 @@ jobs:
           client_source = client_source.replace("import org.polyfrost.evergreenhud.client.hooks.PlayerPreviewOffscreen" + chr(10), "")
           client_source = client_source.replace("import org.polyfrost.evergreenhud.client.hud.PlayerPreviewHud" + chr(10), "")
           client_source = client_source.replace("        PlayerPreviewOffscreen.initialize()" + chr(10), "")
-          client_source = client_source.replace("            ::PlayTimeHud, ::PositionHud, ::PlayerPreviewHud," + chr(10), "            ::PlayTimeHud, ::PositionHud," + chr(10))
+          client_source = client_source.replace("            ::PingHud, ::PlaceCountHud, ::PlayerHeadHud, ::PlayerPreviewHud," + chr(10), "            ::PingHud, ::PlaceCountHud, ::PlayerHeadHud," + chr(10))
+          if "PlayerPreviewHud" in client_source or "PlayerPreviewOffscreen" in client_source:
+              raise SystemExit("Player Preview references remain in EvergreenHudClient.kt; refusing to build.")
           client_path.write_text(client_source)
           print("Player Preview HUD and renderer disabled.")
 
@@ -193,7 +195,6 @@ jobs:
                       count = providerCount(managerType, manager);
                       armor = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.ArmorHud");
                       fps = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.FpsHud");
-                      preview = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.PlayerPreviewHud");
                   }
 
                   if (count >= 20 && armor && fps) {
