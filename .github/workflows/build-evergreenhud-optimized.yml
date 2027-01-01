@@ -111,8 +111,8 @@ jobs:
                       Class<?> tickPost = Class.forName("net.neoforged.neoforge.client.event.ClientTickEvent$Post");
                       Class<?> neoForge = Class.forName("net.neoforged.neoforge.common.NeoForge");
                       Object bus = neoForge.getField("EVENT_BUS").get(null);
-                      Method addListener = bus.getClass().getMethod("addListener", Consumer.class);
-                      addListener.invoke(bus, (Consumer<Object>) this::onClientTick);
+                      Method addListener = bus.getClass().getMethod("addListener", Class.class, Consumer.class);
+                      addListener.invoke(bus, tickPost, (Consumer<Object>) this::onClientTick);
                       log("Installed retrying client-tick bootstrap.");
                   } catch (Throwable throwable) {
                       error("Could not register the client-tick bootstrap", throwable);
@@ -166,7 +166,7 @@ jobs:
                   }
 
                   int count = providerCount(managerType, manager);
-                  if (count == 0 && evergreenInitializerInvoked.compareAndSet(false, true)) {
+                  if ((!armor || !fps || !preview) && evergreenInitializerInvoked.compareAndSet(false, true)) {
                       try {
                           Class<?> clientType = Class.forName("org.polyfrost.evergreenhud.client.EvergreenHudClient");
                           Object client = clientType.getField("INSTANCE").get(null);
