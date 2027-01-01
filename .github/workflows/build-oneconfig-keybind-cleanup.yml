@@ -50,6 +50,13 @@ jobs:
           java -cp build/classes:build/test:build/stubs \
             org.polyfrost.oneconfigkeybindcleanup.OptionFileDeduplicatorTest
 
+      - name: Verify Mixin annotation is in the class-retention table
+        shell: bash
+        run: |
+          set -euo pipefail
+          javap -v -classpath build/classes:build/stubs org.polyfrost.oneconfigkeybindcleanup.mixin.Mixin_OptionsCleanup > build/mixin-bytecode.txt
+          grep -B3 -A4 -F 'org.spongepowered.asm.mixin.Mixin(' build/mixin-bytecode.txt | grep -q 'RuntimeInvisibleAnnotations:'
+
       - name: Package NeoForge client cleanup mod
         shell: bash
         run: |
