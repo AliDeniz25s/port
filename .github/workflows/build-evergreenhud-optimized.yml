@@ -50,6 +50,15 @@ jobs:
           path.write_text(source.replace(old, new))
           print("Player Preview offscreen refresh limited to 30 FPS.")
 
+          client_path = Path("src/main/kotlin/org/polyfrost/evergreenhud/client/EvergreenHudClient.kt")
+          client_source = client_path.read_text()
+          client_source = client_source.replace("import org.polyfrost.evergreenhud.client.hooks.PlayerPreviewOffscreen" + chr(10), "")
+          client_source = client_source.replace("import org.polyfrost.evergreenhud.client.hud.PlayerPreviewHud" + chr(10), "")
+          client_source = client_source.replace("        PlayerPreviewOffscreen.initialize()" + chr(10), "")
+          client_source = client_source.replace("            ::PlayTimeHud, ::PositionHud, ::PlayerPreviewHud," + chr(10), "            ::PlayTimeHud, ::PositionHud," + chr(10))
+          client_path.write_text(client_source)
+          print("Player Preview HUD and renderer disabled.")
+
           # Keep the FPS HUD itself live: 0 means update as fast as possible.
           fps_path = Path("src/main/kotlin/org/polyfrost/evergreenhud/client/hud/FpsHud.kt")
           fps_source = fps_path.read_text()
@@ -168,9 +177,9 @@ jobs:
                   int count = providerCount(managerType, manager);
                   boolean armor = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.ArmorHud");
                   boolean fps = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.FpsHud");
-                  boolean preview = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.PlayerPreviewHud");
+                  // Player Preview is intentionally disabled in this build.
 
-                  if (!armor || !fps || !preview) {
+                  if (!armor || !fps) {
                       // Resolve the entrypoint first so a transient Connector class-loading delay
                       // does not consume the one-shot guard. Once invocation begins, never invoke it twice.
                       Class<?> clientType = Class.forName("org.polyfrost.evergreenhud.client.EvergreenHudClient");
@@ -187,13 +196,13 @@ jobs:
                       preview = hasProvider(managerType, manager, "org.polyfrost.evergreenhud.client.hud.PlayerPreviewHud");
                   }
 
-                  if (count >= 20 && armor && fps && preview) {
-                      log("HUD bootstrap complete: " + count + " provider classes registered; Armor, FPS and Player Preview verified.");
+                  if (count >= 20 && armor && fps) {
+                      log("HUD bootstrap complete: " + count + " provider classes registered; Armor and FPS verified; Player Preview intentionally disabled.");
                       return true;
                   }
 
                   logOnce("HUD providers are not complete yet (count=" + count
-                      + ", Armor=" + armor + ", FPS=" + fps + ", PlayerPreview=" + preview
+                      + ", Armor=" + armor + ", FPS=" + fps + ", PlayerPreview=disabled"
                       + ", initializerInvoked=" + evergreenInitializerInvoked.get() + ").");
                   return false;
               }
