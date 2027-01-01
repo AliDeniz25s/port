@@ -1,5 +1,9 @@
 name: Build OneConfig keybind cleanup mod
 
+concurrency:
+  group: oneconfig-keybind-cleanup-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
