@@ -1,0 +1,81 @@
+name: Build OneConfig keybind cleanup mod
+
+concurrency:
+  group: oneconfig-keybind-cleanup-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches:
+      - hud-optimization-build
+    paths:
+      - ".github/workflows/build-oneconfig-keybind-cleanup.yml"
+      - "tools/keybind-cleanup/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out test branch
+        uses: actions/checkout@v4
+        with:
+          repository: AliDeniz25s/port
+          ref: hud-optimization-build
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Compile mod and run deduplication tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/stubs build/classes build/test
+          mapfile -t stubs < <(find tools/keybind-cleanup/stubs -name '*.java' -print | sort)
+          javac --release 21 -d build/stubs "${stubs[@]}"
+          javac --release 21 -cp build/stubs -d build/classes \
+            tools/keybind-cleanup/OptionFileDeduplicator.java \
+            tools/keybind-cleanup/OneConfigKeybindCleanupMod.java \
+            tools/keybind-cleanup/Mixin_OptionsCleanup.java
+
+          javac --release 21 -cp build/classes:build/stubs -d build/test \
+            tools/keybind-cleanup/test/OptionFileDeduplicatorTest.java
+          java -cp build/classes:build/test:build/stubs \
+            org.polyfrost.oneconfigkeybindcleanup.OptionFileDeduplicatorTest
+
+      - name: Verify Mixin annotation is in the class-retention table
+        shell: bash
+        run: |
+          set -euo pipefail
+          javap -v -classpath build/classes:build/stubs org.polyfrost.oneconfigkeybindcleanup.mixin.Mixin_OptionsCleanup > build/mixin-bytecode.txt
+          grep -B3 -A4 -F 'org.spongepowered.asm.mixin.Mixin(' build/mixin-bytecode.txt | grep -q 'RuntimeInvisibleAnnotations:'
+
+      - name: Package NeoForge client cleanup mod
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          jar --create \
+            --file "dist/oneconfig-keybind-cleanup-1.0.0+neoforge.1.21.1.jar" \
+            -C build/classes org/polyfrost/oneconfigkeybindcleanup \
+            -C tools/keybind-cleanup/resources META-INF/neoforge.mods.toml \
+            -C tools/keybind-cleanup/resources oneconfig_keybind_cleanup.mixins.json
+          jar tf "dist/oneconfig-keybind-cleanup-1.0.0+neoforge.1.21.1.jar" | grep -q 'OneConfigKeybindCleanupMod.class'
+          jar tf "dist/oneconfig-keybind-cleanup-1.0.0+neoforge.1.21.1.jar" | grep -q 'Mixin_OptionsCleanup.class'
+          jar tf "dist/oneconfig-keybind-cleanup-1.0.0+neoforge.1.21.1.jar" | grep -q 'META-INF/neoforge.mods.toml'
+          sha256sum dist/*.jar > dist/SHA256SUMS.txt
+
+      - name: Upload direct-download artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oneconfig-keybind-cleanup
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,89 @@
+name: Build OneConfig NeoForge keybind sync fix
+
+on:
+  push:
+    branches:
+      - hud-optimization-build
+    paths:
+      - ".github/workflows/build-oneconfig-keybind-sync.yml"
+      - "tools/OneConfigKeybindPatcher.java"
+      - "tools/NeoForgeKeyMappingCompat.java"
+      - "tools/test/**"
+      - "tools/oneconfig-keybind-migrate.py"
+      - "tools/README-oneconfig-keybind-sync.md"
+      - "oneconfig-neoforge-1.13.0+neoforge.1.21.1.jar"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the test branch
+        uses: actions/checkout@v4
+        with:
+          repository: AliDeniz25s/port
+          ref: hud-optimization-build
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Download ASM bytecode library
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            https://repo.maven.apache.org/maven2/org/ow2/asm/asm/9.7.1/asm-9.7.1.jar \
+            --output asm-9.7.1.jar
+
+      - name: Compile compatibility patch and registry test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/patcher build/test
+          javac --release 21 -cp asm-9.7.1.jar -d build/patcher \
+            tools/OneConfigKeybindPatcher.java \
+            tools/NeoForgeKeyMappingCompat.java
+          javac --release 21 -cp build/patcher -d build/test \
+            tools/test/net/minecraft/client/KeyMapping.java \
+            tools/test/net/neoforged/neoforge/client/settings/KeyMappingLookup.java \
+            tools/test/KeybindCompatTest.java
+          java -cp build/patcher:build/test \
+            KeybindCompatTest
+
+      - name: Patch the existing OneConfig NeoForge JAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          input="oneconfig-neoforge-1.13.0+neoforge.1.21.1.jar"
+          output="oneconfig-neoforge-1.13.0+neoforge.1.21.1-keybind-sync.jar"
+          test -s "$input"
+          java -cp build/patcher:asm-9.7.1.jar OneConfigKeybindPatcher \
+            "$input" "$output" \
+            "build/patcher/org/polyfrost/oneconfig/api/ui/v1/keybind/internal/NeoForgeKeyMappingCompat.class"
+          jar tf "$output" | grep -q 'NeoForgeKeyMappingCompat.class'
+          jar tf "$output" | grep -q 'META-INF/neoforge.mods.toml'
+          javap -classpath "$output" -p -c \
+            'org.polyfrost.oneconfig.api.ui.v1.keybind.internal.MinecraftKeybindBridgeImpl$Companion' \
+            > build/patched-detached-method.txt
+          grep -q 'NeoForgeKeyMappingCompat.detached' build/patched-detached-method.txt
+          mkdir -p dist
+          cp "$output" dist/
+          cp tools/oneconfig-keybind-migrate.py dist/
+          cp tools/README-oneconfig-keybind-sync.md dist/INSTALL-ONECONFIG-KEYBIND-SYNC.txt
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          echo "Patched class and migration files staged."
+
+      - name: Upload direct-download artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oneconfig-neoforge-keybind-sync
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
